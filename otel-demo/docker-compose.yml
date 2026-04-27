@@ -1,0 +1,125 @@
+# ────────────────────────────────────────────────────────────────────────────
+# docker-compose.yml  —  Full OTEL observability stack
+#
+# Services:
+#   otel-demo       FastAPI app (port 8000)
+#   otel-collector  OpenTelemetry Collector (4317 gRPC, 4318 HTTP, 8889 prom)
+#   jaeger          All-in-one Jaeger UI (port 16686)
+#   prometheus      Metrics store (port 9090)
+#   grafana         Dashboards (port 3000)
+#
+# Usage:
+#   docker compose up --build
+#   Then visit:
+#     App        → http://localhost:8000
+#     Jaeger     → http://localhost:16686
+#     Prometheus → http://localhost:9090
+#     Grafana    → http://localhost:3000  (admin / admin)
+# ────────────────────────────────────────────────────────────────────────────
+
+version: "3.9"
+
+networks:
+  otel-net:
+    driver: bridge
+
+volumes:
+  prometheus-data:
+  grafana-data:
+
+services:
+
+  # ── 1. FastAPI demo application ────────────────────────────────────────────
+  otel-demo:
+    build:
+      context: ./app
+      dockerfile: Dockerfile
+    container_name: otel-demo
+    ports:
+      - "8000:8000"
+    environment:
+      # Change these to point at any OTLP-compatible backend
+      OTEL_SERVICE_NAME: "otel-demo"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-collector:4317"
+      DEPLOYMENT_ENV: "docker"
+    depends_on:
+      - otel-collector
+    networks:
+      - otel-net
+    restart: unless-stopped
+
+  # ── 2. OpenTelemetry Collector ─────────────────────────────────────────────
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.101.0
+    container_name: otel-collector
+    command: [ "--config=/etc/otel/config.yaml" ]
+    volumes:
+      - ./otel-collector/config.yaml:/etc/otel/config.yaml:ro
+    ports:
+      - "4317:4317" # OTLP gRPC  (app → collector)
+      - "4318:4318" # OTLP HTTP  (optional)
+      - "8888:8888" # Collector's own Prometheus metrics
+      - "8889:8889" # App metrics exposed for Prometheus to scrape
+    networks:
+      - otel-net
+    restart: unless-stopped
+
+  # ── 3. Jaeger (all-in-one) ─────────────────────────────────────────────────
+  jaeger:
+    image: jaegertracing/all-in-one:1.57
+    container_name: jaeger
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true" # Accept OTLP from the collector
+    ports:
+      - "16686:16686" # Jaeger UI
+      - "14250:14250" # gRPC (collector → jaeger, internal)
+    networks:
+      - otel-net
+    restart: unless-stopped
+
+  # ── 4. Prometheus ──────────────────────────────────────────────────────────
+  prometheus:
+    image: prom/prometheus:v2.52.0
+    container_name: prometheus
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--web.enable-lifecycle"
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "9090:9090"
+    networks:
+      - otel-net
+    restart: unless-stopped
+
+  # ── 5. Grafana ─────────────────────────────────────────────────────────────
+  grafana:
+    image: grafana/grafana:10.4.2
+    container_name: grafana
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: "admin"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "3000:3000"
+    depends_on:
+      - prometheus
+      - loki
+    networks:
+      - otel-net
+    restart: unless-stopped
+
+  # ── 6. Loki ────────────────────────────────────────────────────────────────
+  loki:
+    image: grafana/loki:2.9.4
+    container_name: loki
+    ports:
+      - "3100:3100"
+    networks:
+      - otel-net
+    restart: unless-stopped

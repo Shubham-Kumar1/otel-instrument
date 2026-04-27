@@ -1,0 +1,126 @@
+# ────────────────────────────────────────────────────────────────────────────
+# k8s/otel-collector.yaml  —  Collector ConfigMap + Deployment + Service
+# ────────────────────────────────────────────────────────────────────────────
+
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: otel-collector-config
+  namespace: default
+  labels:
+    app: otel-collector
+data:
+  # Inline the collector config so you can change it without rebuilding images
+  config.yaml: |
+    receivers:
+      otlp:
+        protocols:
+          grpc:
+            endpoint: "0.0.0.0:4317"
+          http:
+            endpoint: "0.0.0.0:4318"
+
+    processors:
+      batch:
+        timeout: 5s
+        send_batch_size: 512
+      resource:
+        attributes:
+          - key: "collector.processed"
+            value: "true"
+            action: insert
+
+    exporters:
+      # Forward traces to Jaeger (adjust endpoint for your setup)
+      otlp/jaeger:
+        endpoint: "jaeger:4317"
+        tls:
+          insecure: true
+
+      # Expose app metrics for Prometheus to scrape
+      prometheus:
+        endpoint: "0.0.0.0:8889"
+        namespace: "otel_demo"
+
+      debug:
+        verbosity: normal
+
+    service:
+      pipelines:
+        traces:
+          receivers:  [otlp]
+          processors: [batch, resource]
+          exporters:  [otlp/jaeger, debug]
+        metrics:
+          receivers:  [otlp]
+          processors: [batch]
+          exporters:  [prometheus, debug]
+        logs:
+          receivers:  [otlp]
+          processors: [batch]
+          exporters:  [debug]
+      telemetry:
+        metrics:
+          address: "0.0.0.0:8888"
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: otel-collector
+  namespace: default
+  labels:
+    app: otel-collector
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: otel-collector
+  template:
+    metadata:
+      labels:
+        app: otel-collector
+    spec:
+      containers:
+        - name: otel-collector
+          image: otel/opentelemetry-collector-contrib:0.101.0
+          args: ["--config=/etc/otel/config.yaml"]
+          ports:
+            - containerPort: 4317   # OTLP gRPC
+            - containerPort: 4318   # OTLP HTTP
+            - containerPort: 8888   # Collector metrics
+            - containerPort: 8889   # App metrics (Prometheus)
+          volumeMounts:
+            - name: config
+              mountPath: /etc/otel
+      volumes:
+        - name: config
+          configMap:
+            name: otel-collector-config
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: otel-collector
+  namespace: default
+  labels:
+    app: otel-collector
+spec:
+  type: ClusterIP
+  selector:
+    app: otel-collector
+  ports:
+    - name: otlp-grpc
+      port: 4317
+      targetPort: 4317
+    - name: otlp-http
+      port: 4318
+      targetPort: 4318
+    - name: metrics-internal
+      port: 8888
+      targetPort: 8888
+    - name: metrics-app
+      port: 8889
+      targetPort: 8889

@@ -1,0 +1,75 @@
+# ────────────────────────────────────────────────────────────────────────────
+# OpenTelemetry Collector configuration
+#
+# Pipeline:
+#   App  ──(OTLP/gRPC 4317)──►  Collector  ──►  Jaeger  (traces)
+#                                            ──►  Prometheus (metrics, scraped)
+#                                            ──►  stdout  (logs + debug)
+# ────────────────────────────────────────────────────────────────────────────
+
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: "0.0.0.0:4317"   # gRPC — used by the app
+      http:
+        endpoint: "0.0.0.0:4318"   # HTTP/protobuf — optional alternative
+
+processors:
+  # Batch to reduce network round-trips
+  batch:
+    timeout: 5s
+    send_batch_size: 512
+
+  # Drop spans/metrics that would bloat storage (optional; tweak as needed)
+  # filter: ...
+
+  # Add extra resource attributes if desired
+  resource:
+    attributes:
+      - key: "collector.processed"
+        value: "true"
+        action: insert
+
+exporters:
+  # ── Traces → Jaeger ────────────────────────────────────────────────────────
+  otlp/jaeger:
+    endpoint: "jaeger:4317"
+    tls:
+      insecure: true
+
+  # ── Metrics → Prometheus (pull model) ─────────────────────────────────────
+  # The collector exposes /metrics on port 8889; Prometheus scrapes it.
+  prometheus:
+    endpoint: "0.0.0.0:8889"
+    namespace: "otel_demo"
+
+  # ── Logs + debug → stdout ─────────────────────────────────────────────────
+  debug:
+    verbosity: normal
+
+  # ── Logs → Loki ───────────────────────────────────────────────────────────
+  loki:
+    endpoint: "http://loki:3100/loki/api/v1/push"
+
+service:
+  pipelines:
+    traces:
+      receivers:  [otlp]
+      processors: [batch, resource]
+      exporters:  [otlp/jaeger, debug]
+
+    metrics:
+      receivers:  [otlp]
+      processors: [batch]
+      exporters:  [prometheus, debug]
+
+    logs:
+      receivers:  [otlp]
+      processors: [batch]
+      exporters:  [loki, debug]
+
+  # Expose collector's own telemetry on port 8888
+  telemetry:
+    metrics:
+      address: "0.0.0.0:8888"

@@ -1,0 +1,99 @@
+# ────────────────────────────────────────────────────────────────────────────
+# k8s/app.yaml  —  Deployment + Service for the FastAPI app
+#
+# Usage:
+#   kubectl apply -f k8s/
+#
+# All OTEL config comes from the ConfigMap (otel-config) below.
+# Change OTEL_EXPORTER_OTLP_ENDPOINT to point at your collector.
+# ────────────────────────────────────────────────────────────────────────────
+
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: otel-demo-config
+  namespace: default
+  labels:
+    app: otel-demo
+data:
+  # ── OTEL SDK environment variables ────────────────────────────────────────
+  # Override these to point at any OTLP-compatible backend (e.g. Grafana Cloud,
+  # Honeycomb, Datadog agent, or a cluster-internal collector).
+  OTEL_SERVICE_NAME: "otel-demo"
+  OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-collector:4317"
+  DEPLOYMENT_ENV: "kubernetes"
+  OTEL_PROPAGATORS: "tracecontext,baggage"
+  OTEL_TRACES_SAMPLER: "parentbased_always_on"
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: otel-demo
+  namespace: default
+  labels:
+    app: otel-demo
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: otel-demo
+  template:
+    metadata:
+      labels:
+        app: otel-demo
+      annotations:
+        # Prometheus pod-scrape annotations (if you use the Prometheus Operator)
+        prometheus.io/scrape: "true"
+        prometheus.io/port:   "8000"
+    spec:
+      containers:
+        - name: otel-demo
+          # Replace with your registry image after `docker build -t otel-demo:latest ./app`
+          image: otel-demo:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8000
+          # Load all OTEL config from the ConfigMap
+          envFrom:
+            - configMapRef:
+                name: otel-demo-config
+          resources:
+            requests:
+              cpu:    "100m"
+              memory: "128Mi"
+            limits:
+              cpu:    "500m"
+              memory: "256Mi"
+          # Liveness / readiness probes
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 8000
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 8000
+            initialDelaySeconds: 3
+            periodSeconds: 5
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: otel-demo
+  namespace: default
+  labels:
+    app: otel-demo
+spec:
+  type: ClusterIP
+  selector:
+    app: otel-demo
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8000

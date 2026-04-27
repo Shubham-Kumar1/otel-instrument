@@ -1,0 +1,12 @@
+# Automatically provisions Prometheus as a datasource in Grafana.
+# No manual setup needed after `docker compose up`.
+
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: false
