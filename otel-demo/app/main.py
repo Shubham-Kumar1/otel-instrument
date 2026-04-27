@@ -25,6 +25,7 @@ from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
 
 OTLP_ENDPOINT = os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://otel-collector:4317")
+OTLP_INSECURE = OTLP_ENDPOINT.startswith("http://")
 
 resource = Resource.create({
     "service.name": os.getenv("OTEL_SERVICE_NAME", "otel-demo"),
@@ -35,7 +36,7 @@ resource = Resource.create({
 # ── Traces ───────────────────────────────────────────────────────────────────
 tracer_provider = TracerProvider(resource=resource)
 tracer_provider.add_span_processor(
-    BatchSpanProcessor(OTLPSpanExporter(endpoint=OTLP_ENDPOINT, insecure=True))
+    BatchSpanProcessor(OTLPSpanExporter(endpoint=OTLP_ENDPOINT, insecure=OTLP_INSECURE))
 )
 trace.set_tracer_provider(tracer_provider)
 tracer = trace.get_tracer(__name__)
@@ -44,7 +45,7 @@ tracer = trace.get_tracer(__name__)
 meter_provider = MeterProvider(
     resource=resource,
     metric_readers=[PeriodicExportingMetricReader(
-        OTLPMetricExporter(endpoint=OTLP_ENDPOINT, insecure=True),
+        OTLPMetricExporter(endpoint=OTLP_ENDPOINT, insecure=OTLP_INSECURE),
         export_interval_millis=10_000,
     )],
 )
@@ -58,7 +59,7 @@ latency_hist    = meter.create_histogram("app.request.duration_ms", unit="ms")
 # ── Logs ─────────────────────────────────────────────────────────────────────
 logger_provider = LoggerProvider(resource=resource)
 logger_provider.add_log_record_processor(
-    BatchLogRecordProcessor(OTLPLogExporter(endpoint=OTLP_ENDPOINT, insecure=True))
+    BatchLogRecordProcessor(OTLPLogExporter(endpoint=OTLP_ENDPOINT, insecure=OTLP_INSECURE))
 )
 set_logger_provider(logger_provider)
 logging.getLogger().addHandler(LoggingHandler(level=logging.DEBUG, logger_provider=logger_provider))
